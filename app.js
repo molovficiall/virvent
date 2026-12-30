@@ -79,8 +79,10 @@ function enter(keys, salt, password) {
   room = { ...keys, password, link: `${location.origin}/#${salt}.${keys.check}` };
   $('pw').value = '';
   show('chat');
+  initWatermark();
   $('text').focus();
   poll();
+  send('join', '').catch(() => toast('Could not announce your arrival.'));
   setInterval(tick, 500);
 }
 
@@ -132,12 +134,20 @@ async function send(type, body, mime) {
 function add(m, sentAt) {
   const expires = Math.min(sentAt, m.ts) + TTL - offset;
   const image = m.type === 'image' && ['image/webp', 'image/jpeg'].includes(m.mime) && /^[A-Za-z0-9+/=]+$/.test(m.body);
-  if (!(image || m.type === 'text') || typeof m.body !== 'string' || seen.has(m.id) || !(expires > Date.now())) return;
+  const joined = m.type === 'join';
+  if (!(image || m.type === 'text' || joined) || typeof m.body !== 'string' || seen.has(m.id) || !(expires > Date.now())) return;
   seen.add(m.id);
 
   const list = $('list');
   const stick = m.from === sid || list.scrollHeight - list.scrollTop - list.clientHeight < 80;
   const scroll = () => { if (stick) list.scrollTop = list.scrollHeight; };
+  if (joined) {
+    const notice = el('li', 'join-notice', `${String(m.name).slice(0, 24)} joined at ${new Date(m.ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}`);
+    notice.expires = expires;
+    $('list').append(notice);
+    if (m.from === sid || $('list').scrollHeight - $('list').scrollTop - $('list').clientHeight < 80) $('list').scrollTop = $('list').scrollHeight;
+    return;
+  }
   const li = el('li', m.from === sid ? 'msg me' : 'msg'), bubble = el('div', 'bubble'), meta = el('div', 'meta');
   li.expires = expires;
   li.left = el('time');
@@ -160,10 +170,38 @@ function tick() {
   for (const li of [...$('list').children]) {
     if (li.classList.contains('gone')) continue;
     const s = Math.ceil((li.expires - Date.now()) / 1000);
-    if (s <= 0) dissolve(li);
-    else li.left.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    if (s <= 0) {
+      if (li.classList.contains('join-notice')) li.remove();
+      else dissolve(li);
+    } else if (li.left) li.left.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   }
 }
+
+/* ---------- privacy deterrents ---------- */
+function initWatermark() {
+  let mark = $('watermark');
+  if (!mark) {
+    mark = el('div');
+    mark.id = 'watermark';
+    mark.setAttribute('aria-hidden', 'true');
+    $('chat').append(mark);
+    for (let i = 0; i < 18; i++) mark.append(el('span'));
+  }
+  const roomTag = room.channel.slice(0, 10).toUpperCase();
+  const update = () => {
+    const stamp = new Date().toLocaleString([], { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    for (const item of mark.children) item.textContent = `${alias} · ROOM ${roomTag} · ${stamp}`;
+  };
+  update();
+  setInterval(update, 1000);
+}
+
+function coverWhenInactive() {
+  $('chat').classList.toggle('privacy-hidden', document.hidden || !document.hasFocus());
+}
+addEventListener('blur', coverWhenInactive);
+addEventListener('focus', coverWhenInactive);
+document.addEventListener('visibilitychange', coverWhenInactive);
 
 /* ---------- pixel dissolve ---------- */
 function snapshot(bubble, box) {
@@ -328,7 +366,7 @@ $('text').oninput = e => {
 $('attach').onclick = () => $('file').click();
 $('file').onchange = e => { sendImage(e.target.files[0]); e.target.value = ''; };
 addEventListener('paste', e => { if (room) sendImage(e.clipboardData.files[0]); });
-document.addEventListener('visibilitychange', () => { if (room && !document.hidden) { tick(); poll(); } });
+document.addEventListener('visibilitychange', () => { if (room && !document.hidden) { tick(); poll(); } coverWhenInactive(); });
 addEventListener('hashchange', () => location.reload());
 
 /* ---------- start ---------- */

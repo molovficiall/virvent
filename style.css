@@ -44,3 +44,14 @@ nav button{font-size:13px;padding:5px 10px}
 #toast.on{opacity:1;translate:-50% 0}
 @keyframes rise{from{opacity:0;transform:translateY(10px) scale(.98)}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+
+/* Per-viewer watermark: intentionally subtle, but present over text and images. */
+#chat{position:relative;isolation:isolate;overflow:hidden}
+#watermark{position:absolute;z-index:5;inset:58px 0 68px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(6,1fr);align-items:center;justify-items:center;overflow:hidden;pointer-events:none;user-select:none}
+#watermark span{color:rgba(231,211,244,.24);font:600 10px/1.4 ui-monospace,SFMono-Regular,monospace;letter-spacing:.035em;white-space:nowrap;text-shadow:0 1px 2px rgba(0,0,0,.65);transform:rotate(-24deg);opacity:.72}
+#list,#composer,header{position:relative;z-index:1}
+#watermark{z-index:4}
+.join-notice{align-self:center;list-style:none;flex-shrink:0;margin:2px 0;padding:3px 10px;border:1px solid rgba(185,131,212,.22);border-radius:99px;background:rgba(33,26,43,.68);color:var(--mu);font-size:11px;letter-spacing:.01em;text-align:center}
+.privacy-hidden header,.privacy-hidden #list,.privacy-hidden #composer{filter:blur(14px);transition:filter .12s ease;pointer-events:none}
+@media(max-width:520px){#watermark{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(9,1fr)}#watermark span{font-size:9px}}
