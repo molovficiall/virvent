@@ -1,0 +1,340 @@
+const $ = id => document.getElementById(id);
+const el = (tag, cls = '', text = '') => Object.assign(document.createElement(tag), { className: cls, textContent: text });
+const TTL = 300_000, enc = new TextEncoder(), dec = new TextDecoder();
+
+const b64 = bytes => {
+  let s = '';
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
+const unb64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+const rand = n => crypto.getRandomValues(new Uint8Array(n));
+const pick = a => a[rand(1)[0] % a.length];
+const fmt = p => p.toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/(.{4})(?!$)/g, '$1-');
+const makePassword = () => fmt(Array.from(rand(16), b => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 32]).join(''));
+
+const sid = b64(rand(9));
+const alias = `${pick(['Violet', 'Silent', 'Hidden', 'Lunar', 'Quiet', 'Shadow', 'Velvet', 'Cipher'])} ${pick(['Fox', 'Owl', 'Moth', 'Lynx', 'Raven', 'Otter', 'Wolf', 'Heron'])}`;
+const seen = new Set();
+let room, since = '', offset = 0, timer, busy = false;
+
+/* ---------- crypto ---------- */
+async function derive(password, salt) {
+  const base = await crypto.subtle.importKey('raw', enc.encode(fmt(password)), 'PBKDF2', false, ['deriveBits']);
+  const master = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: unb64(salt), iterations: 600_000 }, base, 256);
+  const hkdf = await crypto.subtle.importKey('raw', master, 'HKDF', false, ['deriveBits']);
+  const expand = async (info, n) => new Uint8Array(await crypto.subtle.deriveBits(
+    { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(), info: enc.encode(info) }, hkdf, n * 8));
+  return {
+    key: await crypto.subtle.importKey('raw', await expand('enc', 32), 'AES-GCM', false, ['encrypt', 'decrypt']),
+    channel: b64(await expand('channel', 32)),
+    check: b64(await expand('check', 9))
+  };
+}
+const gcm = iv => ({ name: 'AES-GCM', iv, additionalData: enc.encode(room.channel) });
+
+async function seal(obj) {
+  const raw = enc.encode(JSON.stringify(obj));
+  const data = new Uint8Array(Math.ceil(raw.length / 1024) * 1024).fill(32); // pad to hide length
+  data.set(raw);
+  const iv = rand(12);
+  const ct = new Uint8Array(await crypto.subtle.encrypt(gcm(iv), room.key, data));
+  const out = new Uint8Array(12 + ct.length);
+  out.set(iv); out.set(ct, 12);
+  return b64(out);
+}
+async function unseal(text) {
+  const b = unb64(text);
+  return JSON.parse(dec.decode(await crypto.subtle.decrypt(gcm(b.slice(0, 12)), room.key, b.slice(12))));
+}
+
+/* ---------- screens ---------- */
+const show = id => ['home', 'gate', 'chat'].forEach(s => $(s).hidden = s !== id);
+
+$('create').onclick = async e => {
+  e.target.disabled = true;
+  const salt = b64(rand(16)), password = makePassword();
+  const keys = await derive(password, salt);
+  history.replaceState(null, '', `#${salt}.${keys.check}`);
+  enter(keys, salt, password);
+};
+
+$('gateForm').onsubmit = async e => {
+  e.preventDefault();
+  const button = e.target.querySelector('button');
+  button.disabled = true;
+  $('gateError').textContent = '';
+  try {
+    const [salt, check] = location.hash.slice(1).split('.');
+    const keys = await derive($('pw').value, salt);
+    if (keys.check !== check) throw 0;
+    enter(keys, salt, fmt($('pw').value));
+  } catch {
+    $('gateError').textContent = 'That password doesn’t match this link.';
+  }
+  button.disabled = false;
+};
+
+function enter(keys, salt, password) {
+  room = { ...keys, password, link: `${location.origin}/#${salt}.${keys.check}` };
+  $('pw').value = '';
+  show('chat');
+  $('text').focus();
+  poll();
+  setInterval(tick, 500);
+}
+
+/* ---------- transport ---------- */
+async function api(msg) {
+  const res = await fetch('/api/room', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ c: room.channel, since, msg })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Connection lost');
+  offset = data.now - Date.now();
+  return data.messages;
+}
+
+function setStatus(text, off = false) {
+  $('status').textContent = text;
+  $('status').classList.toggle('off', off);
+}
+
+async function poll() {
+  if (busy) return;
+  busy = true;
+  clearTimeout(timer);
+  let wait = document.hidden ? 8000 : 1500;
+  try {
+    const list = await api();
+    for (const [id, data] of list) {
+      since = id;
+      try { add(await unseal(data), parseInt(id)); } catch { /* reject tampered data */ }
+    }
+    if (list.length === 5) wait = 0;
+    setStatus('End-to-end encrypted');
+  } catch (e) {
+    setStatus(e.message, true);
+    wait = 4000;
+  }
+  busy = false;
+  timer = setTimeout(poll, wait);
+}
+
+async function send(type, body, mime) {
+  await api(await seal({ type, body, mime, id: b64(rand(12)), from: sid, name: alias, ts: Date.now() + offset }));
+  poll();
+}
+
+/* ---------- messages ---------- */
+function add(m, sentAt) {
+  const expires = Math.min(sentAt, m.ts) + TTL - offset;
+  const image = m.type === 'image' && ['image/webp', 'image/jpeg'].includes(m.mime) && /^[A-Za-z0-9+/=]+$/.test(m.body);
+  if (!(image || m.type === 'text') || typeof m.body !== 'string' || seen.has(m.id) || !(expires > Date.now())) return;
+  seen.add(m.id);
+
+  const list = $('list');
+  const stick = m.from === sid || list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+  const scroll = () => { if (stick) list.scrollTop = list.scrollHeight; };
+  const li = el('li', m.from === sid ? 'msg me' : 'msg'), bubble = el('div', 'bubble'), meta = el('div', 'meta');
+  li.expires = expires;
+  li.left = el('time');
+  meta.append(el('span', '', String(m.name).slice(0, 24) + (image ? ' sent an image' : '')), li.left);
+  bubble.append(meta);
+  if (image) {
+    const img = el('img');
+    img.alt = 'Encrypted image';
+    img.onload = scroll;
+    img.src = `data:${m.mime};base64,${m.body}`; // rebuild the picture from its text form
+    bubble.append(img);
+  } else bubble.append(el('div', 'body', m.body));
+  li.append(bubble);
+  list.append(li);
+  tick();
+  scroll();
+}
+
+function tick() {
+  for (const li of [...$('list').children]) {
+    if (li.classList.contains('gone')) continue;
+    const s = Math.ceil((li.expires - Date.now()) / 1000);
+    if (s <= 0) dissolve(li);
+    else li.left.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }
+}
+
+/* ---------- pixel dissolve ---------- */
+function snapshot(bubble, box) {
+  const canvas = el('canvas');
+  canvas.width = Math.ceil(box.width);
+  canvas.height = Math.ceil(box.height);
+  const g = canvas.getContext('2d');
+  g.fillStyle = getComputedStyle(bubble).backgroundColor;
+  g.beginPath();
+  if (g.roundRect) g.roundRect(0, 0, box.width, box.height, 16);
+  else g.rect(0, 0, box.width, box.height);
+  g.fill();
+  const img = bubble.querySelector('img');
+  if (img?.complete && img.naturalWidth) {
+    const r = img.getBoundingClientRect();
+    g.drawImage(img, r.x - box.x, r.y - box.y, r.width, r.height);
+  }
+  const walker = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT), range = document.createRange();
+  g.textBaseline = 'middle';
+  for (let node; (node = walker.nextNode());) {
+    const cs = getComputedStyle(node.parentElement);
+    g.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    g.fillStyle = cs.color;
+    let i = 0;
+    for (const ch of node.data) {
+      range.setStart(node, i);
+      range.setEnd(node, i += ch.length);
+      const r = range.getBoundingClientRect();
+      if (r.width) g.fillText(ch, r.x - box.x, r.y - box.y + r.height / 2);
+    }
+  }
+  return canvas;
+}
+
+function dissolve(li) {
+  li.classList.add('gone');
+  if (document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches) return li.remove();
+
+  const bubble = li.firstChild, box = bubble.getBoundingClientRect(), { width: w, height: h } = box;
+  const src = snapshot(bubble, box), pad = 40, size = 5, dpr = devicePixelRatio || 1;
+
+  const tiny = el('canvas');
+  tiny.width = Math.ceil(w / size);
+  tiny.height = Math.ceil(h / size);
+  const t2d = tiny.getContext('2d', { willReadFrequently: true });
+  t2d.drawImage(src, 0, 0, src.width / size, src.height / size);
+  const px = t2d.getImageData(0, 0, tiny.width, tiny.height).data, parts = [];
+  for (let y = 0; y < tiny.height; y++) for (let x = 0; x < tiny.width; x++) {
+    const i = (y * tiny.width + x) * 4;
+    if (px[i + 3] > 20) parts.push({
+      x: x * size, y: y * size,
+      color: `rgba(${px[i]},${px[i + 1]},${px[i + 2]},${px[i + 3] / 255})`,
+      delay: x / tiny.width * .35 + Math.random() * .25,
+      vx: (Math.random() - .5) * 34, vy: -10 - Math.random() * 30
+    });
+  }
+
+  const canvas = el('canvas', 'dust');
+  canvas.width = (w + pad * 2) * dpr;
+  canvas.height = (h + pad * 2) * dpr;
+  canvas.style.width = `${w + pad * 2}px`;
+  canvas.style.height = `${h + pad * 2}px`;
+  const c = canvas.getContext('2d');
+  c.scale(dpr, dpr);
+  c.imageSmoothingEnabled = false;
+  const mosaic = el('canvas'), m = mosaic.getContext('2d');
+  li.append(canvas);
+  bubble.style.visibility = 'hidden';
+
+  const collapse = () => {
+    li.style.height = `${li.offsetHeight}px`;
+    li.offsetHeight; // force reflow
+    li.style.height = '0px';
+    li.style.marginTop = '-12px';
+    setTimeout(() => li.remove(), 320);
+  };
+  let start;
+  const frame = now => {
+    start ??= now;
+    const t = (now - start) / 1000;
+    c.clearRect(0, 0, w + pad * 2, h + pad * 2);
+    if (t < .4) { // blocks grow
+      const b = 1 + (size - 1) * t / .4;
+      mosaic.width = Math.ceil(w / b);
+      mosaic.height = Math.ceil(h / b);
+      m.drawImage(src, 0, 0, src.width / b, src.height / b);
+      c.drawImage(mosaic, pad, pad, mosaic.width * b, mosaic.height * b);
+    } else { // blocks drift away
+      for (const p of parts) {
+        const k = Math.max(0, (t - .4 - p.delay) / .65);
+        if (k >= 1) continue;
+        c.globalAlpha = 1 - k;
+        c.fillStyle = p.color;
+        const s = (size + .4) * (1 - k * .6);
+        c.fillRect(pad + p.x + p.vx * k, pad + p.y + p.vy * k * k, s, s);
+      }
+      c.globalAlpha = 1;
+    }
+    if (t < 1.65) requestAnimationFrame(frame);
+    else collapse();
+  };
+  requestAnimationFrame(frame);
+  setTimeout(() => li.remove(), 3000); // fallback if the tab is backgrounded
+}
+
+/* ---------- images ---------- */
+async function sendImage(file) {
+  if (!file?.type.startsWith('image/')) return;
+  toast('Encrypting image…');
+  try {
+    // Re-drawing on a canvas also strips EXIF data such as GPS location
+    const bmp = await createImageBitmap(file);
+    const canvas = el('canvas'), g = canvas.getContext('2d');
+    const webp = canvas.toDataURL('image/webp').startsWith('data:image/webp');
+    const mime = webp ? 'image/webp' : 'image/jpeg';
+    const longest = Math.max(bmp.width, bmp.height);
+    let url, max = Math.min(1280, longest), quality = .82;
+    do {
+      canvas.width = Math.max(1, Math.round(bmp.width * max / longest));
+      canvas.height = Math.max(1, Math.round(bmp.height * max / longest));
+      if (!webp) { g.fillStyle = '#fff'; g.fillRect(0, 0, canvas.width, canvas.height); }
+      g.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+      url = canvas.toDataURL(mime, quality);
+      max *= .8;
+      quality = Math.max(.5, quality - .08);
+    } while (url.length > 500_000);
+    await send('image', url.split(',')[1], mime); // the image travels as encrypted text
+  } catch {
+    toast('Couldn’t send that image. Try another.');
+  }
+}
+
+/* ---------- UI ---------- */
+function toast(text) {
+  $('toast').textContent = text;
+  $('toast').classList.add('on');
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => $('toast').classList.remove('on'), 2000);
+}
+const copy = (value, label) => navigator.clipboard.writeText(value)
+  .then(() => toast(`${label} copied`), () => prompt('Copy this:', value));
+$('cInvite').onclick = () => copy(`${room.link}.${room.password}`, 'Invite');
+$('cLink').onclick = () => copy(room.link, 'Link');
+$('cPw').onclick = () => copy(room.password, 'Password');
+
+$('composer').onsubmit = async e => {
+  e.preventDefault();
+  const box = $('text'), text = box.value.trim();
+  if (!text) return;
+  box.value = '';
+  box.style.height = '';
+  try { await send('text', text); }
+  catch (err) { box.value = text; toast(err.message); }
+};
+$('text').onkeydown = e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('composer').requestSubmit(); }
+};
+$('text').oninput = e => {
+  e.target.style.height = 'auto';
+  e.target.style.height = `${Math.min(e.target.scrollHeight + 2, 120)}px`;
+};
+$('attach').onclick = () => $('file').click();
+$('file').onchange = e => { sendImage(e.target.files[0]); e.target.value = ''; };
+addEventListener('paste', e => { if (room) sendImage(e.clipboardData.files[0]); });
+document.addEventListener('visibilitychange', () => { if (room && !document.hidden) { tick(); poll(); } });
+addEventListener('hashchange', () => location.reload());
+
+/* ---------- start ---------- */
+const [salt, check, password] = location.hash.slice(1).split('.');
+if (salt && check) {
+  history.replaceState(null, '', `#${salt}.${check}`); // drop password from the address bar
+  show('gate');
+  if (password) { $('pw').value = password; $('gateForm').requestSubmit(); }
+}
