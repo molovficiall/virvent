@@ -1,4 +1,4 @@
-# Veil
+# Virvent
 Anonymous, end-to-end encrypted chat. Messages vanish after 5 minutes.
 
 ## Deploy
