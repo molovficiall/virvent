@@ -14,3 +14,5 @@ Local: `npx vercel link && npx vercel env pull && npx vercel dev`
 - The password lives only in the URL fragment or is typed in; it is never sent to the server.
 - The server sees: an opaque channel ID, padded ciphertext, IP addresses and timing.
 - Not protected against: a host or repo owner serving altered code, or participants taking screenshots.
+
+goober
