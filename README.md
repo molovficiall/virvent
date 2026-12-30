@@ -1,18 +1,17 @@
 # Virvent
-Anonymous, end-to-end encrypted chat. Messages vanish after 5 minutes.
 
-## Deploy
-1. Push these files to a GitHub repository.
-2. In Vercel: **Add New → Project**, import the repo (preset: *Other*), Deploy.
-3. In the project: **Storage** → add **Upstash for Redis** → connect it to the project.
-4. **Redeploy** so the environment variables apply.
+The Virvent Project is a web-based End-to-End Encrypted chat and image-sharing project designed for simple anonymous chatting.
 
-Local: `npx vercel link && npx vercel env pull && npx vercel dev`
+## Features:
 
-## Security model
-- AES-256-GCM in the browser; keys derived from the password (PBKDF2, 600k rounds).
-- The password lives only in the URL fragment or is typed in; it is never sent to the server.
-- The server sees: an opaque channel ID, padded ciphertext, IP addresses and timing.
-- Not protected against: a host or repo owner serving altered code, or participants taking screenshots.
+- Anonymous usernames, no account required
+- Simple invite/chat links for private rooms
+- All messages are end-to-end encrypted (including images), using an Upstash for Redis database to serve content.
+- Simple UI
+- Chat content disappears 5 minutes after being sent.
 
-goober
+# Disclaimer:
+
+This project does not guarantee complete anonymity at all. It only makes messages and content you upload into the chatroom anonymous when content is sent through the server; whatever you type or send may still be intercepted by your browser, keyloggers, or RATs. I only made this project because I myself do not trust many messaging platforms.
+
+Project Finished (I may eventually add more features if I believe it is needed.
