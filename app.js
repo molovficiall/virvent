@@ -16,7 +16,7 @@ const makePassword = () => fmt(Array.from(rand(16), b => 'ABCDEFGHJKLMNPQRSTUVWX
 const sid = b64(rand(9));
 
 let seen=new Set();let room,since='',offset=0,timer,busy=false,tickTimer,watermarkTimer;
-let alias=sessionStorage.getItem('virvent.alias')||'Quiet Fox';const sessions=new Map();let activeId='',pendingMeta=null;
+let alias=sessionStorage.getItem('virvent.alias')||'Quiet Fox';const sessions=new Map();let activeId='',pendingMeta=null,switchEpoch=0;
 const STORAGE_KEY='virvent.savedRooms.v1';
 function readSaved(){try{const v=JSON.parse(localStorage.getItem(STORAGE_KEY)||'[]');return Array.isArray(v)?v.filter(x=>x&&typeof x.id==='string'&&typeof x.link==='string'):[]}catch{return[]}}
 let savedRooms=readSaved();
@@ -26,7 +26,7 @@ function rememberRoom(link,nickname){const id=roomId(link);if(!id)return;const o
 function renderRooms(){const host=$('roomItems');if(!host)return;host.replaceChildren();const sorted=[...savedRooms].sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)||(b.updatedAt||0)-(a.updatedAt||0));for(const item of sorted){const row=el('div','room-row'),open=el('button','room-open',item.nickname||'Saved chat');open.type='button';open.onclick=()=>openSaved(item.id);const pin=el('button','room-pin',item.pinned?'★':'☆');pin.type='button';pin.title=item.pinned?'Unpin chat':'Pin chat';pin.onclick=()=>{item.pinned=!item.pinned;saveSaved();renderRooms()};const remove=el('button','room-remove','×');remove.type='button';remove.title='Remove saved chat';remove.onclick=()=>{if(!confirm('Remove this chat from this device? This does not delete the remote room.'))return;savedRooms=savedRooms.filter(x=>x.id!==item.id);sessions.delete(item.id);saveSaved();renderRooms();if(activeId===item.id)location.href=location.pathname};row.append(open,pin,remove);host.append(row)}}
 function openSaved(id){const live=sessions.get(id);if(live){activateSession(id);return}const meta=savedRooms.find(x=>x.id===id);if(!meta)return;pendingMeta=meta;const p=(meta.link.split('#')[1]||'').split('.');if(p.length<2)return toast('Saved invite is invalid.');history.replaceState(null,'',`#${p[0]}.${p[1]}`);$('pw').value='';$('gateError').textContent='';show('gate')}
 function captureActive(){if(!activeId||!sessions.has(activeId))return;Object.assign(sessions.get(activeId),{room,since,offset,seen,listHTML:$('list').innerHTML,scrollTop:$('list').scrollTop,alias})}
-function activateSession(id){if(!sessions.has(id))return;clearTimeout(timer);captureActive();const s=sessions.get(id);activeId=id;room=s.room;since=s.since||'';offset=s.offset||0;seen=s.seen||new Set();alias=s.alias||alias;$('list').innerHTML=s.listHTML||'';$('list').scrollTop=s.scrollTop||0;$('roomTitle').textContent=s.nickname||'Private chat';$('roomNickname').value=s.nickname||'Private chat';$('displayName').value=alias;show('chat');initWatermark();initVerification();renderRooms();poll();tick()}
+function activateSession(id){if(!sessions.has(id))return;switchEpoch++;clearTimeout(timer);captureActive();const s=sessions.get(id);activeId=id;room=s.room;since=s.since||'';offset=s.offset||0;seen=s.seen||new Set();alias=s.alias||alias;$('list').innerHTML=s.listHTML||'';$('list').scrollTop=s.scrollTop||0;$('roomTitle').textContent=s.nickname||'Private chat';$('roomNickname').value=s.nickname||'Private chat';$('displayName').value=alias;show('chat');initWatermark();initVerification();renderRooms();poll();tick()}
 
 /* ---------- crypto ---------- */
 async function derive(password, salt) {
@@ -82,7 +82,7 @@ $('gateForm').onsubmit = async e => {
   button.disabled = false;
 };
 
-function enter(keys,salt,password){const link=`${location.origin}/#${salt}.${keys.check}`;room={...keys,password,link};const id=salt;const meta=pendingMeta&&pendingMeta.id===id?pendingMeta:savedRooms.find(x=>x.id===id);const nickname=meta?.nickname||'Private chat';if(sessions.has(id)){pendingMeta=null;activateSession(id);return}const s={room,since:'',offset:0,seen:new Set(),listHTML:'',scrollTop:0,nickname,alias};sessions.set(id,s);activeId=id;since='';offset=0;seen=s.seen;rememberRoom(link,nickname);pendingMeta=null;$('pw').value='';$('roomTitle').textContent=nickname;$('roomNickname').value=nickname;$('displayName').value=alias;show('chat');initWatermark();$('text').focus();poll();send('join','').catch(()=>toast('Could not announce your arrival.'));clearInterval(tickTimer);tickTimer=setInterval(tick,500);initVerification();renderRooms()}
+function enter(keys,salt,password){switchEpoch++;const link=`${location.origin}/#${salt}.${keys.check}`;room={...keys,password,link};const id=salt;const meta=pendingMeta&&pendingMeta.id===id?pendingMeta:savedRooms.find(x=>x.id===id);const nickname=meta?.nickname||'Private chat';if(sessions.has(id)){pendingMeta=null;activateSession(id);return}const s={room,since:'',offset:0,seen:new Set(),listHTML:'',scrollTop:0,nickname,alias};sessions.set(id,s);activeId=id;since='';offset=0;seen=s.seen;rememberRoom(link,nickname);pendingMeta=null;$('pw').value='';$('roomTitle').textContent=nickname;$('roomNickname').value=nickname;$('displayName').value=alias;show('chat');initWatermark();$('text').focus();poll();send('join','').catch(()=>toast('Could not announce your arrival.'));clearInterval(tickTimer);tickTimer=setInterval(tick,500);initVerification();renderRooms()}
 
 /* ---------- transport ---------- */
 async function api(msg) {
@@ -105,19 +105,21 @@ function setStatus(text, off = false) {
 async function poll() {
   if (busy) return;
   busy = true;
+  const epoch = switchEpoch;
   clearTimeout(timer);
   let wait = document.hidden ? 8000 : 1500;
   try {
     const list = await api();
+    if (epoch !== switchEpoch) { busy = false; timer = setTimeout(poll, 0); return; }
     for (const [id, data] of list) {
       since = id;
       try { add(await unseal(data), parseInt(id), data); } catch { /* reject tampered data */ }
+      if (epoch !== switchEpoch) { busy = false; timer = setTimeout(poll, 0); return; }
     }
     if (list.length === 5) wait = 0;
     setStatus('End-to-end encrypted');
   } catch (e) {
-    setStatus(e.message, true);
-    wait = 4000;
+    if (epoch === switchEpoch) { setStatus(e.message, true); wait = 4000; }
   }
   busy = false;
   timer = setTimeout(poll, wait);
