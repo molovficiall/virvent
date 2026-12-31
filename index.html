@@ -11,25 +11,25 @@
   <div class="mark"></div>
   <h1>Virvent Project</h1>
   <p>Anonymous, end-to-end encrypted chat.<br>Messages vanish after five minutes.</p>
-  <button id="create" class="primary">Create private chat</button>
+  <button id="create" class="primary">Create private chat</button><p class="privacy-note">Your saved chat list stays on this device. Passwords and messages are never saved.</p>
 </section>
 <section id="gate" class="screen" hidden>
   <div class="mark"></div>
-  <h2>Enter the chat password</h2>
+  <h2>Enter the chat password</h2><p id="gateRoomHint">Unlock this saved chat to continue.</p>
   <form id="gateForm">
     <input id="pw" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" aria-label="Password" required>
     <button class="primary">Join chat</button>
   </form>
   <p id="gateError" role="alert"></p>
 </section>
-<main id="chat" hidden>
+<main id="chat" hidden><aside id="sidebar"><div class="side-head"><strong>Virvent</strong><button id="newChat" type="button">＋ Add chat</button></div><div id="roomItems" aria-label="Saved chats"></div><p class="side-note">Room labels and invite links are saved locally. Unlock each room after a restart.</p></aside><section id="conversation">
   <header>
-    <div><strong></strong><span id="status">Connecting…</span></div>
+    <div class="room-heading"><strong id="roomTitle">Private chat</strong><span id="status">Connecting…</span></div>
     <nav>
       <button id="cInvite" title="One-click join: includes the password">Copy invite</button>
       <button id="cLink">Copy link</button>
       <button id="cPw">Copy password</button>
-      <button id="verifyToggle" aria-expanded="false" aria-controls="verifyPanel">Verify encryption</button>
+      <button id="verifyToggle" aria-expanded="false" aria-controls="verifyPanel">Verify encryption</button><button id="showQr" type="button">QR invite</button>
     </nav>
   </header>
   <section id="verifyPanel" hidden aria-live="polite">
@@ -39,14 +39,18 @@
     <button id="copyVerify" type="button">Copy code</button>
   </section>
   <ol id="list" aria-live="polite"></ol>
+  <section id="roomSettings"><label>Chat label <input id="roomNickname" maxlength="40"></label><button id="saveRoomName" type="button">Save</button><label>Shared display name <input id="displayName" maxlength="24"></label><button id="saveDisplayName" type="button">Set name</button></section>
   <form id="composer">
     <button type="button" id="attach" aria-label="Send image" title="Send image">＋</button>
     <input id="file" type="file" accept="image/*" hidden>
     <textarea id="text" rows="1" maxlength="4000" placeholder="Message" aria-label="Message"></textarea>
     <button class="primary">Send</button>
   </form>
-</main>
+</section></main>
+<dialog id="qrDialog"><button id="closeQr" class="dialog-close" type="button">Close</button><h2>Scan to join this chat</h2><p>This QR contains the room link only. The password is not included.</p><div id="qrOutput"></div><button id="copyQrLink" type="button">Copy room link</button></dialog>
+<dialog id="inviteDialog"><button id="closeInvite" class="dialog-close" type="button">Close</button><h2>Add a chat</h2><form id="addInviteForm"><label for="inviteUrl">Paste an invite link</label><input id="inviteUrl" type="url" placeholder="https://…/#…" required><button class="primary">Continue</button></form><button id="createAnother" type="button">Or create a new chat</button></dialog>
 <div id="toast" role="status"></div>
+<script src="/qrcode.js"></script>
 <script type="module" src="/app.js"></script>
 </body>
 </html>
