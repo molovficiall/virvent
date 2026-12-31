@@ -15,8 +15,18 @@ const makePassword = () => fmt(Array.from(rand(16), b => 'ABCDEFGHJKLMNPQRSTUVWX
 
 const sid = b64(rand(9));
 const alias = `${pick(['Violet', 'Silent', 'Hidden', 'Lunar', 'Quiet', 'Shadow', 'Velvet', 'Cipher'])} ${pick(['Fox', 'Owl', 'Moth', 'Lynx', 'Raven', 'Otter', 'Wolf', 'Heron'])}`;
-const seen = new Set();
-let room, since = '', offset = 0, timer, busy = false;
+let seen=new Set();let room,since='',offset=0,timer,busy=false,tickTimer,watermarkTimer;
+let alias=sessionStorage.getItem('virvent.alias')||'Quiet Fox';const sessions=new Map();let activeId='',pendingMeta=null;
+const STORAGE_KEY='virvent.savedRooms.v1';
+function readSaved(){try{const v=JSON.parse(localStorage.getItem(STORAGE_KEY)||'[]');return Array.isArray(v)?v.filter(x=>x&&typeof x.id==='string'&&typeof x.link==='string'):[]}catch{return[]}}
+let savedRooms=readSaved();
+function saveSaved(){localStorage.setItem(STORAGE_KEY,JSON.stringify(savedRooms.map(({id,nickname,link,pinned,updatedAt})=>({id,nickname,link,pinned:!!pinned,updatedAt:updatedAt||Date.now()}))))}
+function roomId(link){return(link.split('#')[1]||'').split('.')[0]}
+function rememberRoom(link,nickname){const id=roomId(link);if(!id)return;const old=savedRooms.find(x=>x.id===id);if(old){old.link=link;if(nickname)old.nickname=nickname;old.updatedAt=Date.now()}else savedRooms.unshift({id,link,nickname:nickname||'New chat',pinned:false,updatedAt:Date.now()});saveSaved();renderRooms()}
+function renderRooms(){const host=$('roomItems');if(!host)return;host.replaceChildren();const sorted=[...savedRooms].sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)||(b.updatedAt||0)-(a.updatedAt||0));for(const item of sorted){const row=el('div','room-row'),open=el('button','room-open',item.nickname||'Saved chat');open.type='button';open.onclick=()=>openSaved(item.id);const pin=el('button','room-pin',item.pinned?'★':'☆');pin.type='button';pin.title=item.pinned?'Unpin chat':'Pin chat';pin.onclick=()=>{item.pinned=!item.pinned;saveSaved();renderRooms()};const remove=el('button','room-remove','×');remove.type='button';remove.title='Remove saved chat';remove.onclick=()=>{if(!confirm('Remove this chat from this device? This does not delete the remote room.'))return;savedRooms=savedRooms.filter(x=>x.id!==item.id);sessions.delete(item.id);saveSaved();renderRooms();if(activeId===item.id)location.href=location.pathname};row.append(open,pin,remove);host.append(row)}}
+function openSaved(id){const live=sessions.get(id);if(live){activateSession(id);return}const meta=savedRooms.find(x=>x.id===id);if(!meta)return;pendingMeta=meta;const p=(meta.link.split('#')[1]||'').split('.');if(p.length<2)return toast('Saved invite is invalid.');history.replaceState(null,'',`#${p[0]}.${p[1]}`);$('pw').value='';$('gateError').textContent='';show('gate')}
+function captureActive(){if(!activeId||!sessions.has(activeId))return;Object.assign(sessions.get(activeId),{room,since,offset,seen,listHTML:$('list').innerHTML,scrollTop:$('list').scrollTop,alias})}
+function activateSession(id){if(!sessions.has(id))return;clearTimeout(timer);captureActive();const s=sessions.get(id);activeId=id;room=s.room;since=s.since||'';offset=s.offset||0;seen=s.seen||new Set();alias=s.alias||alias;$('list').innerHTML=s.listHTML||'';$('list').scrollTop=s.scrollTop||0;$('roomTitle').textContent=s.nickname||'Private chat';$('roomNickname').value=s.nickname||'Private chat';$('displayName').value=alias;show('chat');initWatermark();initVerification();renderRooms();poll();tick()}
 
 /* ---------- crypto ---------- */
 async function derive(password, salt) {
@@ -43,10 +53,7 @@ async function seal(obj) {
   out.set(iv); out.set(ct, 12);
   return b64(out);
 }
-async function unseal(text) {
-  const b = unb64(text);
-  return JSON.parse(dec.decode(await crypto.subtle.decrypt(gcm(b.slice(0, 12)), room.key, b.slice(12))));
-}
+async function unseal(text){if(typeof text!=='string'||text.length<38||text.length>900000||!/^[A-Za-z0-9_-]+$/.test(text))throw new Error('Invalid encrypted payload');const b=unb64(text);if(b.length<28||b.length>675000)throw new Error('Invalid encrypted payload');const plain=await crypto.subtle.decrypt(gcm(b.slice(0,12)),room.key,b.slice(12));const value=JSON.parse(dec.decode(plain));if(!value||typeof value!=='object'||Array.isArray(value)||!['text','image','join'].includes(value.type)||typeof value.id!=='string'||typeof value.from!=='string'||typeof value.name!=='string'||typeof value.body!=='string'||!Number.isFinite(value.ts))throw new Error('Invalid message');return value}
 
 /* ---------- screens ---------- */
 const show = id => ['home', 'gate', 'chat'].forEach(s => $(s).hidden = s !== id);
@@ -75,17 +82,7 @@ $('gateForm').onsubmit = async e => {
   button.disabled = false;
 };
 
-function enter(keys, salt, password) {
-  room = { ...keys, password, link: `${location.origin}/#${salt}.${keys.check}` };
-  $('pw').value = '';
-  show('chat');
-  initWatermark();
-  $('text').focus();
-  poll();
-  send('join', '').catch(() => toast('Could not announce your arrival.'));
-  setInterval(tick, 500);
-  initVerification();
-}
+function enter(keys,salt,password){const link=`${location.origin}/#${salt}.${keys.check}`;room={...keys,password,link};const id=salt;const meta=pendingMeta&&pendingMeta.id===id?pendingMeta:savedRooms.find(x=>x.id===id);const nickname=meta?.nickname||'Private chat';if(sessions.has(id)){pendingMeta=null;activateSession(id);return}const s={room,since:'',offset:0,seen:new Set(),listHTML:'',scrollTop:0,nickname,alias};sessions.set(id,s);activeId=id;since='';offset=0;seen=s.seen;rememberRoom(link,nickname);pendingMeta=null;$('pw').value='';$('roomTitle').textContent=nickname;$('roomNickname').value=nickname;$('displayName').value=alias;show('chat');initWatermark();$('text').focus();poll();send('join','').catch(()=>toast('Could not announce your arrival.'));clearInterval(tickTimer);tickTimer=setInterval(tick,500);initVerification();renderRooms()}
 
 /* ---------- transport ---------- */
 async function api(msg) {
@@ -216,7 +213,7 @@ function initWatermark() {
     for (const item of mark.children) item.textContent = `${alias} · ROOM ${roomTag} · ${stamp}`;
   };
   update();
-  setInterval(update, 1000);
+  clearInterval(watermarkTimer); watermarkTimer=setInterval(update,1000);
 }
 
 function coverWhenInactive() {
@@ -368,7 +365,13 @@ const copy = (value, label) => navigator.clipboard.writeText(value)
   .then(() => toast(`${label} copied`), () => prompt('Copy this:', value));
 $('cInvite').onclick = () => copy(`${room.link}.${room.password}`, 'Invite');
 $('cLink').onclick = () => copy(room.link, 'Link');
-$('cPw').onclick = () => copy(room.password, 'Password');
+$('cPw').onclick=()=>copy(room.password,'Password');
+$('showQr').onclick=()=>{$('qrOutput').replaceChildren();new QRCode($('qrOutput'),{text:room.link,width:220,height:220,colorDark:'#17111d',colorLight:'#ffffff',correctLevel:QRCode.CorrectLevel.M});$('qrDialog').showModal()};
+$('closeQr').onclick=()=>$('qrDialog').close();$('copyQrLink').onclick=()=>copy(room.link,'QR invite link');
+$('saveRoomName').onclick=()=>{const name=$('roomNickname').value.trim().slice(0,40)||'Private chat';const item=savedRooms.find(x=>x.id===activeId);if(item){item.nickname=name;item.updatedAt=Date.now();saveSaved()}const s=sessions.get(activeId);if(s)s.nickname=name;$('roomTitle').textContent=name;renderRooms();toast('Chat renamed on this device')};
+$('saveDisplayName').onclick=()=>{alias=$('displayName').value.trim().slice(0,24)||'Anonymous';const s=sessions.get(activeId);if(s)s.alias=alias;sessionStorage.setItem('virvent.alias',alias);initWatermark();toast('Display name updated')};
+$('addInviteForm').onsubmit=e=>{e.preventDefault();let u;try{u=new URL($('inviteUrl').value.trim(),location.origin)}catch{return toast('Enter a valid invite link.')}const p=u.hash.slice(1).split('.');if(p.length<2||!/^[A-Za-z0-9_-]{22}$/.test(p[0])||!/^[A-Za-z0-9_-]{12}$/.test(p[1]))return toast('That invite link is not valid.');pendingMeta=null;history.replaceState(null,'',`#${p[0]}.${p[1]}`);$('pw').value=p[2]||'';$('inviteDialog').close();show('gate')};
+$('newChat').onclick=()=>{$('inviteUrl').value='';$('inviteDialog').showModal()};$('closeInvite').onclick=()=>$('inviteDialog').close();$('createAnother').onclick=()=>{$('inviteDialog').close();$('create').click()};
 
 $('composer').onsubmit = async e => {
   e.preventDefault();
@@ -393,6 +396,7 @@ document.addEventListener('visibilitychange', () => { if (room && !document.hidd
 addEventListener('hashchange', () => location.reload());
 
 /* ---------- start ---------- */
+renderRooms();
 const [salt, check, password] = location.hash.slice(1).split('.');
 if (salt && check) {
   history.replaceState(null, '', `#${salt}.${check}`); // drop password from the address bar
