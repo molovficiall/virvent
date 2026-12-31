@@ -14,7 +14,7 @@ const fmt = p => p.toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/(.{4})(?!$)/
 const makePassword = () => fmt(Array.from(rand(16), b => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 32]).join(''));
 
 const sid = b64(rand(9));
-const alias = `${pick(['Violet', 'Silent', 'Hidden', 'Lunar', 'Quiet', 'Shadow', 'Velvet', 'Cipher'])} ${pick(['Fox', 'Owl', 'Moth', 'Lynx', 'Raven', 'Otter', 'Wolf', 'Heron'])}`;
+
 let seen=new Set();let room,since='',offset=0,timer,busy=false,tickTimer,watermarkTimer;
 let alias=sessionStorage.getItem('virvent.alias')||'Quiet Fox';const sessions=new Map();let activeId='',pendingMeta=null;
 const STORAGE_KEY='virvent.savedRooms.v1';
