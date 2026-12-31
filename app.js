@@ -84,6 +84,7 @@ function enter(keys, salt, password) {
   poll();
   send('join', '').catch(() => toast('Could not announce your arrival.'));
   setInterval(tick, 500);
+  initVerification();
 }
 
 /* ---------- transport ---------- */
@@ -113,7 +114,7 @@ async function poll() {
     const list = await api();
     for (const [id, data] of list) {
       since = id;
-      try { add(await unseal(data), parseInt(id)); } catch { /* reject tampered data */ }
+      try { add(await unseal(data), parseInt(id), data); } catch { /* reject tampered data */ }
     }
     if (list.length === 5) wait = 0;
     setStatus('End-to-end encrypted');
@@ -131,7 +132,7 @@ async function send(type, body, mime) {
 }
 
 /* ---------- messages ---------- */
-function add(m, sentAt) {
+function add(m, sentAt, encryptedPayload = '') {
   const expires = Math.min(sentAt, m.ts) + TTL - offset;
   const image = m.type === 'image' && ['image/webp', 'image/jpeg'].includes(m.mime) && /^[A-Za-z0-9+/=]+$/.test(m.body);
   const joined = m.type === 'join';
@@ -160,6 +161,18 @@ function add(m, sentAt) {
     img.src = `data:${m.mime};base64,${m.body}`; // rebuild the picture from its text form
     bubble.append(img);
   } else bubble.append(el('div', 'body', m.body));
+  if (encryptedPayload) {
+    const details = el('details', 'cipher-details');
+    details.append(el('summary', '', 'View encrypted payload'));
+    details.append(el('div', 'cipher-note', 'Base64 · 12-byte random IV followed by AES-256-GCM ciphertext and authentication tag.'));
+    const pre = el('pre', 'cipher-payload', encryptedPayload);
+    details.append(pre);
+    const copyButton = el('button', 'cipher-copy', 'Copy encrypted payload');
+    copyButton.type = 'button';
+    copyButton.onclick = () => copy(encryptedPayload, 'Encrypted payload');
+    details.append(copyButton);
+    bubble.append(details);
+  }
   li.append(bubble);
   list.append(li);
   tick();
@@ -175,6 +188,16 @@ function tick() {
       else dissolve(li);
     } else if (li.left) li.left.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   }
+}
+
+/* ---------- shared-key verification ---------- */
+async function initVerification() {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(room.channel)));
+  const fingerprint = [...digest.slice(0, 8)].map(b => b.toString(16).padStart(2, '0')).join('').toUpperCase().match(/.{1,4}/g).join(' ');
+  const panel = $('verifyPanel');
+  $('verifyCode').textContent = fingerprint;
+  $('verifyToggle').onclick = () => { panel.hidden = !panel.hidden; $('verifyToggle').setAttribute('aria-expanded', String(!panel.hidden)); };
+  $('copyVerify').onclick = () => copy(fingerprint, 'Verification code');
 }
 
 /* ---------- privacy deterrents ---------- */

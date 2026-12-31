@@ -55,3 +55,14 @@ nav button{font-size:13px;padding:5px 10px}
 .join-notice{align-self:center;list-style:none;flex-shrink:0;margin:2px 0;padding:3px 10px;border:1px solid rgba(185,131,212,.22);border-radius:99px;background:rgba(33,26,43,.68);color:var(--mu);font-size:11px;letter-spacing:.01em;text-align:center}
 .privacy-hidden header,.privacy-hidden #list,.privacy-hidden #composer{filter:blur(14px);transition:filter .12s ease;pointer-events:none}
 @media(max-width:520px){#watermark{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(9,1fr)}#watermark span{font-size:9px}}
+
+
+/* Encryption inspection and key-verification UI */
+#verifyPanel{margin:10px 16px 0;padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:rgba(33,26,43,.94);position:relative;z-index:6}
+#verifyPanel strong{font-size:13px}
+#verifyPanel p,.cipher-note{color:var(--mu);font-size:11px;margin:4px 0 8px}
+#verifyCode{display:block;font:700 19px/1.6 ui-monospace,monospace;letter-spacing:.12em;color:var(--tx);overflow-wrap:anywhere}
+#verifyPanel button,.cipher-copy{font-size:11px;padding:4px 9px;margin-top:6px}
+.cipher-details{margin-top:8px;border-top:1px solid rgba(255,255,255,.12);padding-top:6px;position:relative;z-index:6}
+.cipher-details summary{cursor:pointer;color:#e0c3ef;font-size:11px;user-select:none}
+.cipher-payload{max-height:150px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-all;background:rgba(0,0,0,.24);border-radius:8px;padding:8px;margin-top:6px;font:10px/1.4 ui-monospace,monospace;color:#d9c9e2;user-select:text}
