@@ -29,8 +29,15 @@
       <button id="cInvite" title="One-click join: includes the password">Copy invite</button>
       <button id="cLink">Copy link</button>
       <button id="cPw">Copy password</button>
+      <button id="verifyToggle" aria-expanded="false" aria-controls="verifyPanel">Verify encryption</button>
     </nav>
   </header>
+  <section id="verifyPanel" hidden aria-live="polite">
+    <strong>Shared encryption fingerprint</strong>
+    <p>Both participants should see the exact same code. Compare it through a trusted separate channel. A match confirms both browsers derived the same room channel key.</p>
+    <code id="verifyCode">Calculating…</code>
+    <button id="copyVerify" type="button">Copy code</button>
+  </section>
   <ol id="list" aria-live="polite"></ol>
   <form id="composer">
     <button type="button" id="attach" aria-label="Send image" title="Send image">＋</button>
